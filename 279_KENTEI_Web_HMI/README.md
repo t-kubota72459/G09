@@ -104,3 +104,24 @@ git push origin main
 ```
 
 `wifi_config.py`（実際のSSID・パスワード）はコミットしないでください。
+
+## v0.8：PLC式 BIN/BCD とDPL2桁表示（追加仕様）
+
+学生に説明するBCDの原理と、2級で使う変換APIを分ける。
+
+- `BIN(bcd)`：packed BCD（4桁、16ビット）→整数0～9999。Web DSWのMSB先頭4ビットリストも受け付ける（授業用の追加仕様）。
+- `BCD(n)`：整数0～9999→packed BCD（16ビット）。例：`BCD(20)` は `0x0020`。
+- `hmi.dpl12_hyouji(bcd)`：packed BCDの下位2桁をDPL2（十の位）とDPL1（一の位）に分配。0～99のみ受け付ける。100以上・不正BCDはエラーで出力を変更しない。
+- 従来の `hmi.dpl1_hyouji(bits)` / `hmi.dpl2_hyouji(bits)` は生の4ビット操作としてそのまま使用でき、BCD 10～15で消灯する仕様も維持する。
+- 従来の整数用 `read_dsw()` / `dpl_hyouji()` も互換性のため残すが、**授業では使用しない**。
+
+```python
+from hmi import WebHMI, BIN, BCD
+
+# hmiはWebHMIのインスタンス
+suuji = BIN(hmi.dsw_yomu())
+kekka = suuji * 3
+hmi.dpl12_hyouji(BCD(kekka))
+```
+
+`hmi.dpl12_hyouji(BCD(20))` は「20」を表示する。`hmi.dpl12_hyouji(20)` は通常の整数20を「0020」というBCD値として扱わないので、直接渡さないこと。既存のWi-Fi・HTTP・画面は変更しない。**ESP32実機でのv0.8動作確認は別途必要**。

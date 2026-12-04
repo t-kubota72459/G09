@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT)
-from hmi import WebHMI, encode_bcd, decode_bcd
+from hmi import WebHMI, encode_bcd, decode_bcd, BIN, BCD
 
 
 class BCDTests(unittest.TestCase):
@@ -166,6 +166,41 @@ class StudentBitsTests(unittest.TestCase):
         self.assertEqual(h.read_dpl_bits(), ((0,1,0,0), (0,0,1,0)))
 
 
+class PLCConversionTests(unittest.TestCase):
+    def test_full_roundtrip(self):
+        for number in range(10000):
+            self.assertEqual(BIN(BCD(number)), number)
+        self.assertEqual(BCD(20), 0x0020)
+        self.assertEqual(BCD(9999), 0x9999)
+
+    def test_bin_dsw_and_2_digit_bcd(self):
+        self.assertEqual(BIN([0, 1, 1, 0]), 6)
+        self.assertEqual(BIN([0, 1, 0, 0, 0, 0, 1, 0]), 42)
+        h = WebHMI()
+        h.dsw = 9
+        self.assertEqual(BIN(h.dsw_yomu()), 9)
+        h.dpl12_hyouji(BCD(20))
+        self.assertEqual(h.get_state()['dpl'], 20)
+        h.dpl12_hyouji(BCD(42))
+        self.assertEqual(h.get_state()['dpl'], 42)
+        self.assertEqual(h.read_dpl_bits(), ((0, 1, 0, 0), (0, 0, 1, 0)))
+
+    def test_out_of_range_does_not_change_display(self):
+        h = WebHMI()
+        h.dpl12_hyouji(BCD(20))
+        for bad in (BCD(100), 0x000A, 0xFFFF, -1, True, '20', [0, 0, 1, 0]):
+            with self.subTest(value=bad):
+                with self.assertRaises(ValueError):
+                    h.dpl12_hyouji(bad)
+                self.assertEqual(h.get_state()['dpl'], 20)
+        for bad in (10000, -1, True, 2.5):
+            with self.assertRaises(ValueError):
+                BCD(bad)
+        for bad in (0xA000, [0, 0, 2, 0], [0, 0, 1]):
+            with self.assertRaises(ValueError):
+                BIN(bad)
+
+
 class FakeSTA:
     def __init__(self, connect_succeeds=True):
         self.active_state = False
@@ -250,7 +285,9 @@ class HTTPTests(unittest.TestCase):
             data=b'{"value":7}', headers={'Content-Type': 'application/json'}, method='POST')
         with urllib.request.urlopen(req, timeout=3) as r:
             self.assertEqual(r.status, 200)
-            self.assertIn(b'"dsw":7', r.read())
+            import json
+            data = json.loads(r.read())
+            self.assertEqual(data["dsw"], 7)
         self.assertEqual(self.hmi.read_dsw(), 7)
         self.assertEqual(self.hmi.read_dsw_bits(), (1, 1, 1, 0))
 
