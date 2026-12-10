@@ -20,6 +20,48 @@ import socket
 import select
 
 
+def BIN(bcd):
+    """PLC式BIN: 4桁BCD（16ビット）を整数0～9999へ。
+
+    4/8/12/16ビットの[8,4,2,1]順リストも受け付ける。
+    これはWeb DSW用の補助仕様であり、PLC命令の引数形式とは異なる。
+    """
+    if isinstance(bcd, (list, tuple)):
+        if len(bcd) not in (4, 8, 12, 16):
+            raise ValueError('BCD bits must contain 4, 8, 12, or 16 bits')
+        packed = 0
+        for bit in bcd:
+            if type(bit) is not int or bit not in (0, 1):
+                raise ValueError('Each BCD bit must be 0 or 1')
+            packed = (packed << 1) | bit
+        bcd = packed
+    if type(bcd) is not int or not 0 <= bcd <= 0xFFFF:
+        raise ValueError('BIN requires a 16-bit packed BCD integer or bits')
+    number = 0
+    place = 1
+    for shift in (0, 4, 8, 12):
+        digit = (bcd >> shift) & 0x0F
+        if digit > 9:
+            raise ValueError('Invalid BCD digit 10..15')
+        number += digit * place
+        place *= 10
+    return number
+
+
+def BCD(number):
+    """PLC式BCD: 整数0～9999を4桁BCD（16ビット）へ。
+
+    例: BCD(20) == 0x0020。戻り値は整数（packed BCD）。
+    """
+    if type(number) is not int or not 0 <= number <= 9999:
+        raise ValueError('BCD requires an integer 0..9999')
+    packed = 0
+    for shift in (0, 4, 8, 12):
+        packed |= (number % 10) << shift
+        number //= 10
+    return packed
+
+
 def encode_bcd(digit):
     """LEGACY: Decimal digit -> tuple in terminal [1,2,4,8] order."""
     if type(digit) is not int or not 0 <= digit <= 9:
@@ -194,6 +236,20 @@ class WebHMI:
     def dpl2_hyouji(self, bits):
         """DPL2（十の位）へMSB先頭4ビット。10～15は消灯・警告。"""
         self._student_dpl_write(2, bits)
+
+    def dpl12_hyouji(self, bcd):
+        """BCD下位2桁をDPL2（十）・DPL1（一）に割り付ける。
+
+        hmi.dpl12_hyouji(BCD(20)) -> 「20」。普通の整数20は不可。
+        100以上と不正BCDはValueError。前の表示は変更しない。
+        """
+        if type(bcd) is not int:
+            raise ValueError('DPL12 requires a packed BCD integer; use BCD(number)')
+        number = BIN(bcd)
+        if number > 99:
+            raise ValueError('DPL12 can display only BCD 00..99')
+        self.dpl1_hyouji([(bcd >> shift) & 1 for shift in (3, 2, 1, 0)])
+        self.dpl2_hyouji([(bcd >> shift) & 1 for shift in (7, 6, 5, 4)])
 
     # --- Network setup: join an existing classroom AP (STA) ---
     def start(self):
